@@ -252,6 +252,28 @@ export class ControlController {
     return { ok: true, subscription: await this.control.resetBinding(staff, subId, clientIp(req)) };
   }
 
+  @Post('subscriptions/:id/addons')
+  async attachAddon(
+    @Headers('authorization') authorization: string | undefined,
+    @Param('id') subId: string,
+    @Body() body: Record<string, unknown>,
+    @Req() req: Request,
+  ): Promise<Record<string, unknown>> {
+    const staff = await this.control.requireStaff(authorization, 'subscriptions.manage');
+    return { ok: true, subscription: await this.control.attachAddon(staff, subId, body || {}, clientIp(req)) };
+  }
+
+  @Post('subscriptions/:id/addons/:addonCode/detach')
+  async detachAddon(
+    @Headers('authorization') authorization: string | undefined,
+    @Param('id') subId: string,
+    @Param('addonCode') addonCode: string,
+    @Req() req: Request,
+  ): Promise<Record<string, unknown>> {
+    const staff = await this.control.requireStaff(authorization, 'subscriptions.manage');
+    return { ok: true, subscription: await this.control.detachAddon(staff, subId, addonCode, clientIp(req)) };
+  }
+
   @Get('revenue')
   async revenue(@Headers('authorization') authorization: string | undefined): Promise<Record<string, unknown>> {
     await this.control.requireStaff(authorization, 'revenue.view');

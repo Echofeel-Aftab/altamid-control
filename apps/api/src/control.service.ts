@@ -17,6 +17,7 @@ import {
   compareSemver,
 } from '../../../packages/contract/policy';
 import { CATALOG, opensOutlets } from './catalog';
+import { HRMS_ENTITLEMENTS, mergeFeatureLists, mergeLimits } from './hrms-entitlements';
 import { ALL_SLUGS, PERMISSIONS, ROLE_PRESETS } from './permissions';
 import { DatabaseService, SqlRow, connQuery } from './database.service';
 import { ControlError } from './errors';
@@ -248,27 +249,78 @@ export class ControlService {
         product = { id: productId } as SqlRow;
       }
       for (const plan of item.plans) {
+        const mode = plan.entitlementsMode || 'all';
+        const features = JSON.stringify(plan.features || []);
+        const included = Number(plan.includedSeats || 0);
+        const overage = Number(plan.overageAmount || 0);
         const exists = await this.db.one('SELECT id FROM plans WHERE product_id = ? AND code = ?', [
           product.id,
           plan.code,
         ]);
         if (exists) {
-          if (plan.priceAmount > 0) {
-            await this.db.query(
-              'UPDATE plans SET price_amount = ?, price_basis = ? WHERE id = ? AND price_amount = 0',
-              [plan.priceAmount, plan.priceBasis, exists.id],
-            );
-          }
+          await this.db.query(
+            `UPDATE plans SET name = ?, billing_period = ?, price_note = ?, price_amount = ?, price_basis = ?,
+              entitlements_mode = ?, features = ?, included_seats = ?, overage_amount = ?, sort_order = ?, updated_at = ?
+             WHERE id = ?`,
+            [
+              plan.name,
+              plan.billingPeriod,
+              plan.priceNote,
+              plan.priceAmount,
+              plan.priceBasis,
+              mode,
+              features,
+              included,
+              overage,
+              plan.sort,
+              now,
+              exists.id,
+            ],
+          );
           continue;
         }
         await this.db.query(
           `INSERT INTO plans
-            (id, product_id, code, name, billing_period, seat_limit, entitlements_mode, features, limits_json, price_note, price_amount, price_basis, status, sort_order, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, NULL, 'all', '[]', '{}', ?, ?, ?, 'active', ?, ?, ?)`,
-          [id(), product.id, plan.code, plan.name, plan.billingPeriod, plan.priceNote, plan.priceAmount, plan.priceBasis, plan.sort, now, now],
+            (id, product_id, code, name, billing_period, seat_limit, entitlements_mode, features, limits_json, price_note, price_amount, price_basis, included_seats, overage_amount, status, sort_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, ?, '{}', ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+          [
+            id(),
+            product.id,
+            plan.code,
+            plan.name,
+            plan.billingPeriod,
+            mode,
+            features,
+            plan.priceNote,
+            plan.priceAmount,
+            plan.priceBasis,
+            included,
+            overage,
+            plan.sort,
+            now,
+            now,
+          ],
+        );
+      }
+      for (const addon of item.addons || []) {
+        const features = JSON.stringify(addon.features || []);
+        const exists = await this.db.one('SELECT id FROM addons WHERE product_id = ? AND code = ?', [product.id, addon.code]);
+        if (exists) {
+          await this.db.query(
+            `UPDATE addons SET name = ?, summary = ?, price_amount = ?, price_basis = ?, features = ?, limits_json = '{}', status = 'active', sort_order = ?, updated_at = ? WHERE id = ?`,
+            [addon.name, addon.summary, addon.priceAmount, addon.priceBasis, features, addon.sort, now, exists.id],
+          );
+          continue;
+        }
+        await this.db.query(
+          `INSERT INTO addons
+            (id, product_id, code, name, summary, price_amount, price_basis, features, limits_json, status, sort_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', 'active', ?, ?, ?)`,
+          [id(), product.id, addon.code, addon.name, addon.summary, addon.priceAmount, addon.priceBasis, features, addon.sort, now, now],
         );
       }
     }
+    await this.grandfatherHrmsSubs(now);
     await this.db.query(
       `UPDATE subscriptions s
        JOIN plans pl ON pl.id = s.plan_id
@@ -499,7 +551,14 @@ export class ControlService {
       'SELECT * FROM releases WHERE product_id = ? ORDER BY created_at DESC',
       [product.id],
     );
-    return { ...this.productJson(product), plans: plans.map((row) => this.planJson(row)), releases: releases.map((row) => this.releaseJson(row)) };
+    const addons = await this.db.query('SELECT * FROM addons WHERE product_id = ? ORDER BY sort_order, code', [product.id]);
+    return {
+      ...this.productJson(product),
+      plans: plans.map((row) => this.planJson(row)),
+      addons: addons.map((row) => this.addonJson(row)),
+      entitlementCatalog: String(product.code) === 'hrms-payroll' ? HRMS_ENTITLEMENTS : [],
+      releases: releases.map((row) => this.releaseJson(row)),
+    };
   }
 
   async updateProduct(actor: Staff, code: string, body: Record<string, unknown>, ip: string): Promise<Record<string, unknown>> {
@@ -713,15 +772,28 @@ export class ControlService {
     const subId = id();
     const now = nowSql();
     const status = String(plan.billing_period) === 'trial' ? 'trialing' : 'active';
-    const bought = await this.priceSubscription(plan, String(product.id), startsAt, endsAt, body.seatsPurchased ?? 1, String(body.offerCode || ''));
+    const bought = await this.priceSubscription(
+      plan,
+      String(product.id),
+      startsAt,
+      endsAt,
+      body.seatsPurchased ?? Math.max(1, Number(plan.included_seats || 1)),
+      String(body.offerCode || ''),
+      String(body.couponCode || ''),
+    );
     const coupon = await this.pickedCoupon(String(body.couponCode || ''), String(product.id));
     const outletOf = await this.outletParent(body.outletOf, String(customer.id), String(product.id), String(product.code), null);
+    const defaultSeatLimit =
+      body.seatLimit === undefined || body.seatLimit === null || body.seatLimit === ''
+        ? bought.seats
+        : this.seat(body.seatLimit);
+    const enforceSeats = body.enforceSeatLimit === undefined ? 1 : flag(body.enforceSeatLimit) ? 1 : 0;
     await this.db.query(
       `INSERT INTO subscriptions
         (id, customer_id, product_id, plan_id, status, starts_at, ends_at, grace_days, seat_limit, enforce_seat_limit,
          entitlements_mode, features, limits_json, host_policy, bindings, max_instances, block_outdated, channel, notes,
          last_reject, seats_purchased, periods, list_amount, discount_amount, purchase_amount, offer_id, offer_code, coupon_id, coupon_code, outlet_of, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 14, ?, 0, 'inherit', NULL, NULL, 'inherit', '[]', 1, 0, 'stable', ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 14, ?, ?, 'inherit', NULL, NULL, 'inherit', '[]', 1, 0, 'stable', ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         subId,
         customer.id,
@@ -730,7 +802,8 @@ export class ControlService {
         status,
         startsAt,
         endsAt,
-        body.seatLimit === undefined || body.seatLimit === null || body.seatLimit === '' ? null : this.seat(body.seatLimit),
+        defaultSeatLimit,
+        enforceSeats,
         clampText(body.notes, 5000),
         bought.seats,
         bought.periods,
@@ -776,6 +849,16 @@ export class ControlService {
     const outletRows = family.filter((item) => String(item.outlet_of || '') === subId).map((item) => this.subscriptionBrief(item));
     const usable = (item: Record<string, unknown>) => (USABLE as readonly string[]).includes(String(item.effectiveStatus));
     const self = this.subscriptionFull(row);
+    const catalogAddons = await this.db.query('SELECT * FROM addons WHERE product_id = ? AND status = ? ORDER BY sort_order, code', [
+      row.product_id,
+      'active',
+    ]);
+    const attached = await this.db.query(
+      `SELECT sa.*, a.code AS addon_code, a.name AS addon_name, a.price_amount, a.price_basis, a.features
+       FROM subscription_addons sa JOIN addons a ON a.id = sa.addon_id
+       WHERE sa.subscription_id = ? ORDER BY a.sort_order, a.code`,
+      [subId],
+    );
     return {
       ...self,
       opensOutlets: outlets,
@@ -785,6 +868,21 @@ export class ControlService {
       mainChoices: outlets
         ? family.filter((item) => !item.outlet_of).map((item) => ({ id: String(item.id), label: String(item.plan_name) + ' · ' + String(item.starts_at).slice(0, 10) + ' to ' + String(item.ends_at).slice(0, 10) }))
         : [],
+      catalogAddons: catalogAddons.map((item) => this.addonJson(item)),
+      addons: attached.map((item) => ({
+        id: item.id,
+        addonId: item.addon_id,
+        code: item.addon_code,
+        name: item.addon_name,
+        status: item.status,
+        seats: Number(item.seats || 1),
+        listAmount: Number(item.list_amount || 0),
+        purchaseAmount: Number(item.purchase_amount || 0),
+        features: asArray(item.features),
+        priceAmount: Number(item.price_amount || 0),
+        priceBasis: String(item.price_basis || 'seat'),
+      })),
+      grandfatherUntil: row.grandfather_until ? String(row.grandfather_until).slice(0, 10) : null,
       keys: keys.map((key) => ({
         id: key.id,
         hint: key.key_hint,
@@ -850,7 +948,7 @@ export class ControlService {
       ? { id: (row.coupon_id as string | null) || null, code: String(row.coupon_code || '') }
       : await this.pickedCoupon(String(body.couponCode || ''), String(row.product_id));
     const seatsPurchased = body.seatsPurchased === undefined ? Number(row.seats_purchased || 1) : body.seatsPurchased;
-    const bought = await this.priceSubscription(pricedPlan, String(row.product_id), startsAt, endsAt, seatsPurchased, offerCode);
+    const bought = await this.priceSubscription(pricedPlan, String(row.product_id), startsAt, endsAt, seatsPurchased, offerCode, coupon.code);
     const seatLimit =
       body.seatLimit === undefined
         ? row.seat_limit
@@ -1070,12 +1168,75 @@ export class ControlService {
       throw new ControlError(400, 'invalid_request', 'Price must be zero or a rupee amount.');
     }
     if (basis !== 'seat' && basis !== 'flat') throw new ControlError(400, 'invalid_request', 'Price is either per seat or a flat amount.');
+    const mode = body.entitlementsMode === undefined ? String(plan.entitlements_mode || 'all') : String(body.entitlementsMode);
+    if (mode !== 'all' && mode !== 'list') throw new ControlError(400, 'invalid_request', 'Entitlements are all or list.');
+    const features = body.features === undefined ? asArray(plan.features) : (Array.isArray(body.features) ? body.features.map((item) => String(item)) : []);
+    const includedSeats = body.includedSeats === undefined ? Number(plan.included_seats || 0) : Number(body.includedSeats);
+    const overageAmount = body.overageAmount === undefined ? Number(plan.overage_amount || 0) : money(Number(body.overageAmount));
+    if (!Number.isInteger(includedSeats) || includedSeats < 0 || includedSeats > 100000) {
+      throw new ControlError(400, 'invalid_request', 'Included seats must be a whole number from 0 to 100000.');
+    }
     await this.db.query(
-      `UPDATE plans SET name = ?, billing_period = ?, price_note = ?, price_amount = ?, price_basis = ?, status = ?, seat_limit = ?, updated_at = ? WHERE id = ?`,
-      [name, billing, note, amount, basis, status, seatLimit, nowSql(), plan.id],
+      `UPDATE plans SET name = ?, billing_period = ?, price_note = ?, price_amount = ?, price_basis = ?, status = ?, seat_limit = ?,
+        entitlements_mode = ?, features = ?, included_seats = ?, overage_amount = ?, updated_at = ? WHERE id = ?`,
+      [name, billing, note, amount, basis, status, seatLimit, mode, JSON.stringify(features), includedSeats, overageAmount, nowSql(), plan.id],
     );
-    await this.audit(actor.id, 'plan.price', 'plan', String(plan.id), { code, planCode, amount, basis, status }, ip);
+    await this.audit(actor.id, 'plan.price', 'plan', String(plan.id), { code, planCode, amount, basis, status, mode, includedSeats }, ip);
     return this.getProduct(code);
+  }
+
+  async listProductAddons(code: string): Promise<Record<string, unknown>[]> {
+    const product = await this.productByCode(code);
+    const rows = await this.db.query('SELECT * FROM addons WHERE product_id = ? ORDER BY sort_order, code', [product.id]);
+    return rows.map((row) => this.addonJson(row));
+  }
+
+  async attachAddon(actor: Staff, subId: string, body: Record<string, unknown>, ip: string): Promise<Record<string, unknown>> {
+    const row = await this.subscriptionRow(subId);
+    const addonCode = String(body.addonCode || '').trim().toLowerCase();
+    const addon = await this.db.one('SELECT * FROM addons WHERE product_id = ? AND code = ? AND status = ?', [
+      row.product_id,
+      addonCode,
+      'active',
+    ]);
+    if (!addon) throw new ControlError(404, 'not_found', 'That add-on is not on this product.');
+    const seats = String(addon.price_basis) === 'flat' ? 1 : this.purchasedSeats(body.seats ?? row.seats_purchased ?? 1);
+    const periods = periodsBetween(String(row.starts_at), String(row.ends_at), String(row.billing_period || 'monthly'));
+    const unit = Number(addon.price_amount) || 0;
+    const list = money(unit * (String(addon.price_basis) === 'flat' ? 1 : seats) * periods);
+    const existing = await this.db.one('SELECT id, status FROM subscription_addons WHERE subscription_id = ? AND addon_id = ?', [
+      subId,
+      addon.id,
+    ]);
+    const now = nowSql();
+    if (existing) {
+      await this.db.query(
+        `UPDATE subscription_addons SET status = 'active', seats = ?, list_amount = ?, discount_amount = 0, purchase_amount = ?,
+          starts_at = ?, ends_at = ?, updated_at = ? WHERE id = ?`,
+        [seats, list, list, String(row.starts_at).slice(0, 10), String(row.ends_at).slice(0, 10), now, existing.id],
+      );
+    } else {
+      await this.db.query(
+        `INSERT INTO subscription_addons
+          (id, subscription_id, addon_id, status, seats, list_amount, discount_amount, purchase_amount, starts_at, ends_at, created_at, updated_at)
+         VALUES (?, ?, ?, 'active', ?, ?, 0, ?, ?, ?, ?, ?)`,
+        [id(), subId, addon.id, seats, list, list, String(row.starts_at).slice(0, 10), String(row.ends_at).slice(0, 10), now, now],
+      );
+    }
+    await this.audit(actor.id, 'subscription.addon.attach', 'subscription', subId, { addonCode, seats, list }, ip);
+    return this.getSubscription(subId);
+  }
+
+  async detachAddon(actor: Staff, subId: string, addonCode: string, ip: string): Promise<Record<string, unknown>> {
+    const row = await this.subscriptionRow(subId);
+    const addon = await this.db.one('SELECT * FROM addons WHERE product_id = ? AND code = ?', [row.product_id, addonCode]);
+    if (!addon) throw new ControlError(404, 'not_found', 'That add-on was not found.');
+    await this.db.query(
+      `UPDATE subscription_addons SET status = 'cancelled', updated_at = ? WHERE subscription_id = ? AND addon_id = ?`,
+      [nowSql(), subId, addon.id],
+    );
+    await this.audit(actor.id, 'subscription.addon.detach', 'subscription', subId, { addonCode }, ip);
+    return this.getSubscription(subId);
   }
 
   async listOffers(): Promise<Record<string, unknown>[]> {
@@ -1756,7 +1917,9 @@ export class ControlService {
       const rows = await connQuery(
         conn,
         `SELECT s.*, p.code AS product_code, p.instance_kind, p.seat_unit AS product_seat_unit, p.host_policy AS product_host_policy, p.key_tag,
-                pl.seat_limit AS plan_seat_limit, pl.entitlements_mode AS plan_mode, pl.features AS plan_features, pl.limits_json AS plan_limits
+                pl.code AS plan_code, pl.name AS plan_name, pl.seat_limit AS plan_seat_limit,
+                pl.entitlements_mode AS plan_mode, pl.features AS plan_features, pl.limits_json AS plan_limits,
+                pl.included_seats AS plan_included_seats
          FROM subscriptions s
          JOIN products p ON p.id = s.product_id
          JOIN plans pl ON pl.id = s.plan_id
@@ -1815,9 +1978,32 @@ export class ControlService {
           command.id,
         ]);
       }
-      const mode = String(row.entitlements_mode) === 'inherit' ? String(row.plan_mode) : String(row.entitlements_mode);
-      const features = asArray(String(row.entitlements_mode) === 'inherit' ? row.plan_features : row.features);
-      const limits = asObject(String(row.entitlements_mode) === 'inherit' ? row.plan_limits : row.limits_json);
+      let mode = String(row.entitlements_mode) === 'inherit' ? String(row.plan_mode) : String(row.entitlements_mode);
+      let features = asArray(String(row.entitlements_mode) === 'inherit' ? row.plan_features : row.features);
+      let limits = asObject(String(row.entitlements_mode) === 'inherit' ? row.plan_limits : row.limits_json);
+      const planCode = String(row.plan_code || '');
+      const planName = String(row.plan_name || '');
+      const addonRows = await connQuery(
+        conn,
+        `SELECT a.code, a.name, a.features, a.limits_json, sa.status
+         FROM subscription_addons sa
+         JOIN addons a ON a.id = sa.addon_id
+         WHERE sa.subscription_id = ? AND sa.status = 'active' AND a.status = 'active'`,
+        [subId],
+      );
+      const addonMeta = addonRows.map((item) => ({ code: String(item.code), name: String(item.name) }));
+      const addonFeatures = addonRows.flatMap((item) => asArray(item.features));
+      const addonLimits = mergeLimits(...addonRows.map((item) => asObject(item.limits_json)));
+      const grandfatherUntil = row.grandfather_until ? String(row.grandfather_until).slice(0, 10) : '';
+      const grandfatherActive = !!grandfatherUntil && grandfatherUntil >= todayUtc();
+      if (grandfatherActive) {
+        mode = 'all';
+        features = HRMS_ENTITLEMENTS.map((item) => item.key);
+      } else {
+        features = mergeFeatureLists(features, addonFeatures);
+        limits = mergeLimits(limits, addonLimits);
+        if (addonFeatures.length && mode !== 'all') mode = 'list';
+      }
       const seatLimit = row.seat_limit === null || row.seat_limit === undefined ? nullableInt(row.plan_seat_limit) : Number(row.seat_limit);
       let extraOutlets: AssembleInput['extraOutlets'];
       if (opensOutlets(String(row.product_code)) && !row.outlet_of) {
@@ -1854,6 +2040,9 @@ export class ControlService {
         entitlementsMode: mode === 'list' ? 'list' : 'all',
         features,
         limits,
+        planCode,
+        planName,
+        addons: addonMeta,
         bindingKind: kind,
         bindingPolicy: binding.policy,
         bindingValue: parsed.binding ? normalizeBinding(kind, parsed.binding) : '',
@@ -2112,6 +2301,10 @@ export class ControlService {
       billingPeriod: row.billing_period,
       seatLimit: row.seat_limit === null || row.seat_limit === undefined ? null : Number(row.seat_limit),
       entitlementsMode: row.entitlements_mode,
+      features: asArray(row.features),
+      limits: asObject(row.limits_json),
+      includedSeats: Number(row.included_seats || 0),
+      overageAmount: Number(row.overage_amount || 0),
       priceNote: row.price_note,
       priceAmount: Number(row.price_amount || 0),
       priceBasis: String(row.price_basis || 'seat'),
@@ -2119,6 +2312,35 @@ export class ControlService {
       createdAt: sqlToIso(String(row.created_at)),
       updatedAt: sqlToIso(String(row.updated_at)),
     };
+  }
+
+  private addonJson(row: SqlRow): Record<string, unknown> {
+    return {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      summary: row.summary || '',
+      priceAmount: Number(row.price_amount || 0),
+      priceBasis: String(row.price_basis || 'seat'),
+      features: asArray(row.features),
+      limits: asObject(row.limits_json),
+      status: row.status,
+      sortOrder: Number(row.sort_order || 0),
+    };
+  }
+
+  /** Existing HRMS installs keep every module for 90 days so packs do not strip overnight. */
+  private async grandfatherHrmsSubs(now: string): Promise<void> {
+    const product = await this.db.one(`SELECT id FROM products WHERE code = 'hrms-payroll'`);
+    if (!product) return;
+    const until = new Date();
+    until.setUTCDate(until.getUTCDate() + 90);
+    const day = until.toISOString().slice(0, 10);
+    await this.db.query(
+      `UPDATE subscriptions SET grandfather_until = ? WHERE product_id = ? AND grandfather_until IS NULL AND status IN ('trialing','active','past_due')`,
+      [day, product.id],
+    );
+    void now;
   }
 
   private releaseJson(row: SqlRow): Record<string, unknown> {
@@ -2558,17 +2780,38 @@ export class ControlService {
     endsAt: string,
     seatsRaw: unknown,
     offerCode: string,
+    couponCode = '',
   ): Promise<{ seats: number; periods: number; list: number; discount: number; purchase: number; offerId: string | null; offerCode: string }> {
     const basis = String(plan.price_basis) === 'flat' ? 'flat' : 'seat';
     const unit = Number(plan.price_amount) || 0;
-    const seats = basis === 'flat' ? 1 : this.purchasedSeats(seatsRaw);
+    const included = Number(plan.included_seats || 0);
+    const overage = Number(plan.overage_amount || 0);
+    const seats = this.purchasedSeats(seatsRaw === undefined || seatsRaw === null ? Math.max(1, included || 1) : seatsRaw);
     const periods = periodsBetween(startsAt, endsAt, String(plan.billing_period));
+    let list: number;
+    if (included > 0 && overage >= 0) {
+      const extra = Math.max(0, seats - included);
+      list = money((unit + extra * overage) * periods);
+    } else if (basis === 'flat') {
+      list = money(unit * periods);
+    } else {
+      list = money(unit * seats * periods);
+    }
     const offer = offerCode.trim() ? await this.releasedOffer(offerCode.trim().toLowerCase(), productId) : null;
-    const list = money(unit * (basis === 'seat' ? seats : 1) * periods);
     let discount = 0;
     if (offer) {
       discount = offer.kind === 'percent' ? money((list * offer.value) / 100) : money(offer.value);
       if (discount > list) discount = list;
+    }
+    if (couponCode.trim()) {
+      const coupon = await this.pickedCoupon(couponCode, productId);
+      if (coupon.id) {
+        const row = await this.db.one('SELECT * FROM coupons WHERE id = ?', [coupon.id]);
+        if (row) {
+          const extra = String(row.kind) === 'percent' ? money((list * Number(row.value)) / 100) : money(Number(row.value));
+          discount = money(Math.min(list, discount + extra));
+        }
+      }
     }
     return {
       seats,

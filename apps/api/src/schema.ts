@@ -52,6 +52,43 @@ CREATE TABLE IF NOT EXISTS plans (
   CONSTRAINT fk_plan_product FOREIGN KEY (product_id) REFERENCES products(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS addons (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  product_id CHAR(36) NOT NULL,
+  code VARCHAR(40) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  summary VARCHAR(400) NOT NULL DEFAULT '',
+  price_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  price_basis VARCHAR(8) NOT NULL DEFAULT 'seat',
+  features LONGTEXT NOT NULL,
+  limits_json LONGTEXT NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active',
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL,
+  updated_at DATETIME(3) NOT NULL,
+  UNIQUE KEY uq_addon_code (product_id, code),
+  CONSTRAINT fk_addon_product FOREIGN KEY (product_id) REFERENCES products(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS subscription_addons (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  subscription_id CHAR(36) NOT NULL,
+  addon_id CHAR(36) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active',
+  seats INT NOT NULL DEFAULT 1,
+  list_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  purchase_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  starts_at DATE NOT NULL,
+  ends_at DATE NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  updated_at DATETIME(3) NOT NULL,
+  UNIQUE KEY uq_sub_addon (subscription_id, addon_id),
+  KEY idx_sub_addon_sub (subscription_id),
+  CONSTRAINT fk_sub_addon_sub FOREIGN KEY (subscription_id) REFERENCES subscriptions(id),
+  CONSTRAINT fk_sub_addon_addon FOREIGN KEY (addon_id) REFERENCES addons(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS customers (
   id CHAR(36) NOT NULL PRIMARY KEY,
   name VARCHAR(190) NOT NULL,

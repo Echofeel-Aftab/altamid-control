@@ -88,7 +88,10 @@ export class DatabaseService {
     }
     await this.ensureColumn('plans', 'price_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0');
     await this.ensureColumn('plans', 'price_basis', "VARCHAR(8) NOT NULL DEFAULT 'seat'");
+    await this.ensureColumn('plans', 'included_seats', 'INT NOT NULL DEFAULT 0');
+    await this.ensureColumn('plans', 'overage_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0');
     await this.ensureColumn('subscriptions', 'seats_purchased', 'INT NOT NULL DEFAULT 1');
+    await this.ensureColumn('subscriptions', 'grandfather_until', 'DATE NULL');
     await this.ensureColumn('subscriptions', 'periods', 'INT NOT NULL DEFAULT 1');
     await this.ensureColumn('subscriptions', 'list_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0');
     await this.ensureColumn('subscriptions', 'discount_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0');

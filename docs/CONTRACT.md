@@ -59,6 +59,25 @@ Canonical JSON rules are implemented in `packages/contract/canonical.ts` and `ex
 - `true`: the product runs normally
 - `false`: the product restricts itself
 
+### Entitlements (HRMS)
+
+When `usable` is true, HRMS also reads `lease.entitlements`:
+
+```json
+"entitlements": {
+  "mode": "list",
+  "features": ["people", "pay", "settings"],
+  "limits": {}
+},
+"plan": { "code": "payroll", "name": "Payroll" },
+"addons": [{ "code": "addon-hiring", "name": "Hiring" }]
+```
+
+- `mode: "all"` — every commercial module is unlocked (Business / grandfather).
+- `mode: "list"` — only listed feature keys are unlocked. Access RBAC still applies on top (`Access ∩ entitlements`).
+- `plan` and `addons` are labels for the Licence screen. Feature keys remain authoritative.
+- New modules must be registered as entitlement keys in Control, assigned to a plan or add-on, then gated in HRMS.
+
 `lease.verdict` explains why. Current verdicts:
 
 `trialing`, `active`, `grace`, `past_due`, `not_started`, `suspended`, `expired`, `revoked`, `cancelled`, `unknown_key`, `unknown_product`, `product_mismatch`, `binding_mismatch`, `binding_unbound`, `instance_limit`, `seats_exceeded`, `update_required`, `unlicensed`, `invalid_request`

@@ -1,3 +1,5 @@
+import { HRMS_ADDONS, hrmsPlanPack, type HrmsAddonSeed } from './hrms-entitlements';
+
 export interface PlanSeed {
   code: string;
   name: string;
@@ -6,6 +8,10 @@ export interface PlanSeed {
   priceAmount: number;
   priceBasis: 'seat' | 'flat';
   sort: number;
+  entitlementsMode?: 'all' | 'list';
+  features?: string[];
+  includedSeats?: number;
+  overageAmount?: number;
 }
 
 export interface ProductSeed {
@@ -17,11 +23,16 @@ export interface ProductSeed {
   /** Extra subscriptions can be added as outlets (branches) of one install. */
   outlets?: boolean;
   plans: PlanSeed[];
+  addons?: HrmsAddonSeed[];
 }
 
 export function opensOutlets(productCode: string): boolean {
   return CATALOG.some((product) => product.code === productCode && product.outlets === true);
 }
+
+const people = hrmsPlanPack('essentials');
+const payroll = hrmsPlanPack('payroll');
+const business = hrmsPlanPack('enterprise');
 
 export const CATALOG: ProductSeed[] = [
   {
@@ -41,14 +52,51 @@ export const CATALOG: ProductSeed[] = [
     code: 'hrms-payroll',
     keyTag: 'HRMS',
     name: 'Altamid HRMS & Payroll',
-    summary: 'Attendance, leave, payroll, and employee records in one place.',
+    summary: 'Attendance, leave, payroll, and employee records in one place. Cheapest India HR+payroll packaging.',
     seatUnit: 'employee',
     outlets: true,
     plans: [
-      { code: 'essentials', name: 'Essentials', billingPeriod: 'monthly', priceNote: 'Per employee / month. Records, attendance, leave', priceAmount: 149, priceBasis: 'seat', sort: 0 },
-      { code: 'payroll', name: 'Payroll', billingPeriod: 'monthly', priceNote: 'Per employee / month. Full India payroll and compliance', priceAmount: 299, priceBasis: 'seat', sort: 1 },
-      { code: 'enterprise', name: 'Enterprise', billingPeriod: 'custom', priceNote: 'Custom workflows, API, SSO, dedicated support', priceAmount: 0, priceBasis: 'seat', sort: 2 },
+      {
+        code: 'essentials',
+        name: people.name,
+        billingPeriod: 'monthly',
+        priceNote: people.priceNote,
+        priceAmount: people.priceAmount,
+        priceBasis: people.priceBasis,
+        sort: 0,
+        entitlementsMode: people.mode,
+        features: people.features,
+        includedSeats: people.includedSeats,
+        overageAmount: people.overageAmount,
+      },
+      {
+        code: 'payroll',
+        name: payroll.name,
+        billingPeriod: 'monthly',
+        priceNote: payroll.priceNote,
+        priceAmount: payroll.priceAmount,
+        priceBasis: payroll.priceBasis,
+        sort: 1,
+        entitlementsMode: payroll.mode,
+        features: payroll.features,
+        includedSeats: payroll.includedSeats,
+        overageAmount: payroll.overageAmount,
+      },
+      {
+        code: 'enterprise',
+        name: business.name,
+        billingPeriod: 'custom',
+        priceNote: business.priceNote,
+        priceAmount: business.priceAmount,
+        priceBasis: business.priceBasis,
+        sort: 2,
+        entitlementsMode: business.mode,
+        features: business.features,
+        includedSeats: business.includedSeats,
+        overageAmount: business.overageAmount,
+      },
     ],
+    addons: HRMS_ADDONS,
   },
   {
     code: 'shopsuite',

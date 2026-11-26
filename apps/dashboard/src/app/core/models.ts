@@ -90,12 +90,41 @@ export interface Plan {
   name: string;
   billingPeriod: string;
   seatLimit: number | null;
+  entitlementsMode?: 'all' | 'list';
+  features?: string[];
+  includedSeats?: number;
+  overageAmount?: number;
   priceNote: string;
   priceAmount: number;
   priceBasis: 'seat' | 'flat';
   status: string;
   createdAt?: string | null;
   updatedAt?: string | null;
+}
+
+export interface ProductAddon {
+  id: string;
+  code: string;
+  name: string;
+  summary: string;
+  priceAmount: number;
+  priceBasis: 'seat' | 'flat';
+  features: string[];
+  status: string;
+}
+
+export interface SubscriptionAddon {
+  id: string;
+  addonId: string;
+  code: string;
+  name: string;
+  status: string;
+  seats: number;
+  listAmount: number;
+  purchaseAmount: number;
+  features: string[];
+  priceAmount: number;
+  priceBasis: 'seat' | 'flat';
 }
 
 export interface Release {
@@ -185,6 +214,9 @@ export interface SubscriptionDetail extends SubscriptionBrief {
   outletsAllowed: number | null;
   outletMain: SubscriptionBrief | null;
   mainChoices: Array<{ id: string; label: string }>;
+  catalogAddons?: ProductAddon[];
+  addons?: SubscriptionAddon[];
+  grandfatherUntil?: string | null;
 }
 
 export interface BehaviourNote {

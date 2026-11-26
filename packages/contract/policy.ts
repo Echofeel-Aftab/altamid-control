@@ -87,6 +87,10 @@ export interface LeaseV1 {
     features: string[];
     limits: Record<string, number>;
   };
+  /** Commercial plan label for the product UI. Features remain authoritative. */
+  plan?: { code: string; name: string };
+  /** Active paid add-ons merged into entitlements. */
+  addons?: Array<{ code: string; name: string }>;
   binding: {
     kind: 'host' | 'device' | 'tenant';
     policy: 'any' | 'bind_first' | 'allowlist';
@@ -341,6 +345,8 @@ export function assembleLease(input: AssembleInput): LeaseV1 {
     binding: {
       kind: input.bindingKind,
       policy: input.bindingPolicy,
+    plan: input.planCode ? { code: input.planCode, name: input.planName || input.planCode } : undefined,
+    addons: input.addons?.length ? input.addons : undefined,
       value: input.bindingValue,
       allowed: input.allowed,
     },

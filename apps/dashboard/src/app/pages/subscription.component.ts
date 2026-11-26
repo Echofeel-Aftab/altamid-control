@@ -3,7 +3,7 @@ import { FormsModule, NgForm } from '@angular/forms';
 import { formError } from '../core/fields';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ApiService, SessionService } from '../core/api.service';
-import { Coupon, InstanceRow, LicenseKeyRow, Offer, Plan, SubscriptionDetail, apiError, can as allow, inr, pill, when } from '../core/models';
+import { Coupon, InstanceRow, LicenseKeyRow, Offer, Plan, ProductAddon, SubscriptionDetail, apiError, can as allow, inr, pill, when } from '../core/models';
 import { DataColumn, DataTableComponent, RowActionsDirective } from '../shared/data-table.component';
 import { LayoutDirective } from '../shared/layout.directive';
 import { NoticeService } from '../shared/notice.component';
@@ -38,6 +38,39 @@ import { PageGuideComponent } from '../shared/page-guide.component';
           <p class="muted">Control stores only a hash. This is the only time the full key is shown.</p>
           <div class="key-box">{{ issued }}</div>
           <button type="button" class="btn" (click)="copy()">Copy key</button>
+        </section>
+      }
+      @if (item.catalogAddons?.length) {
+        <section class="card" data-layout-box="addons">
+          <h2><i class="bi bi-puzzle"></i> Add-ons</h2>
+          @if (item.grandfatherUntil) {
+            <p class="muted">Grandfathered full modules until {{ item.grandfatherUntil }}. After that, only the plan and attached add-ons apply.</p>
+          }
+          @for (addon of item.addons || []; track addon.id) {
+            @if (addon.status === 'active') {
+              <p class="outlet-line">
+                <strong>{{ addon.name }}</strong>
+                <span class="muted">{{ inr(addon.purchaseAmount) }} · {{ addon.priceBasis === 'flat' ? 'flat' : addon.seats + ' seats' }}</span>
+                @if (can('subscriptions.manage')) {
+                  <button type="button" class="btn btn-sm btn-ghost" (click)="detachAddon(addon.code)">Remove</button>
+                }
+              </p>
+            }
+          }
+          @if (can('subscriptions.manage') && availableAddons.length) {
+            <div class="field wide" style="margin-top:16px">
+              <label for="addon-pick">Attach an add-on</label>
+              <select id="addon-pick" name="addonPick" [(ngModel)]="addonCode">
+                <option value="">Choose…</option>
+                @for (addon of availableAddons; track addon.code) {
+                  <option [value]="addon.code">{{ addon.name }} · {{ inr(addon.priceAmount) }}/{{ addon.priceBasis === 'flat' ? 'flat' : 'emp' }}</option>
+                }
+              </select>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn" [disabled]="!addonCode" (click)="attachAddon()"><i class="bi bi-plus-lg"></i> Attach add-on</button>
+            </div>
+          }
         </section>
       }
       @if (item.opensOutlets) {
@@ -171,6 +204,7 @@ export class SubscriptionComponent implements OnInit {
   readonly inr = inr;
   issued = '';
   keyLabel = 'Production';
+  addonCode = '';
   error = '';
   readonly pill = pill;
   readonly keyColumns: DataColumn<LicenseKeyRow>[] = [
@@ -231,6 +265,11 @@ export class SubscriptionComponent implements OnInit {
     const today = new Date().toISOString().slice(0, 10);
     const code = this.item?.productCode || '';
     return this.coupons.filter((coupon) => (coupon.status === 'released' && coupon.startsAt <= today && coupon.endsAt >= today && (coupon.scope === 'all' || coupon.productCode === code)) || coupon.code === this.form.couponCode);
+  }
+
+  get availableAddons(): ProductAddon[] {
+    const attached = new Set((this.item?.addons || []).filter((row) => row.status === 'active').map((row) => row.code));
+    return (this.item?.catalogAddons || []).filter((row) => !attached.has(row.code));
   }
 
   reload(): void {
@@ -329,5 +368,30 @@ export class SubscriptionComponent implements OnInit {
 
   copy(): void {
     void navigator.clipboard.writeText(this.issued).then(() => this.notice.success('Key copied.'));
+  }
+
+  attachAddon(): void {
+    if (!this.item || !this.addonCode) return;
+    this.api.attachAddon(this.item.id, { addonCode: this.addonCode, seats: this.form.seatsPurchased }).subscribe({
+      next: () => {
+        this.addonCode = '';
+        this.notice.success('Add-on attached. The install picks it up on the next lease check.');
+        this.reload();
+      },
+      error: (error: unknown) => (this.error = apiError(error)),
+    });
+  }
+
+  async detachAddon(code: string): Promise<void> {
+    if (!this.item) return;
+    const yes = await this.notice.confirm('Remove this add-on?', 'The module unlocks end on the next lease check.', 'Remove');
+    if (!yes) return;
+    this.api.detachAddon(this.item.id, code).subscribe({
+      next: () => {
+        this.notice.success('Add-on removed.');
+        this.reload();
+      },
+      error: (error: unknown) => (this.error = apiError(error)),
+    });
   }
 }

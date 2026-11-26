@@ -142,8 +142,27 @@ type ProductTab = (typeof TABS)[number];
                   <option value="flat">Flat for the subscription</option>
                 </select>
               </div>
+              <div class="field"><label for="included-seats">Included seats</label><input id="included-seats" name="includedSeats" type="number" min="0" [(ngModel)]="includedSeats"></div>
+              <div class="field"><label for="overage-amount">Overage / seat, INR</label><input id="overage-amount" name="overageAmount" type="number" min="0" step="1" [(ngModel)]="overageAmount"></div>
               <div class="field"><label for="seat-cap">Seat cap</label><input id="seat-cap" name="seatCap" [(ngModel)]="seatCap" placeholder="Empty means no cap"></div>
+              <div class="field">
+                <label for="ent-mode">Entitlements</label>
+                <select id="ent-mode" name="entMode" [(ngModel)]="entitlementsMode">
+                  <option value="all">All modules</option>
+                  <option value="list">Listed features only</option>
+                </select>
+              </div>
               <div class="field wide"><label for="plan-note">Note</label><input id="plan-note" name="planNote" [(ngModel)]="planNote"></div>
+              @if (entitlementsMode === 'list' && entitlementCatalog.length) {
+                <div class="field full">
+                  <label>Plan features</label>
+                  <div class="fb-choice" style="flex-wrap:wrap;gap:8px">
+                    @for (item of entitlementCatalog; track item.key) {
+                      <label class="check"><input type="checkbox" [checked]="featureSet.has(item.key)" (change)="toggleFeature(item.key, $event)"> {{ item.label }}</label>
+                    }
+                  </div>
+                </div>
+              }
               <div class="form-actions">
                 <button type="button" class="btn btn-ghost" (click)="editing = false">Cancel</button>
                 <button class="btn" type="submit"><i class="bi bi-check2"></i> Save plan</button>
@@ -347,6 +366,11 @@ export class ProductComponent implements OnInit {
   planStatus = 'active';
   planNote = '';
   seatCap = '';
+  includedSeats = 0;
+  overageAmount = 0;
+  entitlementsMode: 'all' | 'list' = 'all';
+  featureSet = new Set<string>();
+  entitlementCatalog: Array<{ key: string; label: string; group: string }> = [];
   profileName = '';
   profileSummary = '';
   profileStatus = 'active';
@@ -467,6 +491,7 @@ export class ProductComponent implements OnInit {
       next: (res) => {
         this.product = res.product;
         this.plans = res.product.plans;
+        this.entitlementCatalog = res.product.entitlementCatalog || [];
         if (this.editing && !this.plans.some((plan) => plan.code === this.pricePlan)) this.editing = false;
         this.releases = res.product.releases;
         this.connectionState = res.product.connectionState;
@@ -509,6 +534,16 @@ export class ProductComponent implements OnInit {
     this.planStatus = plan.status;
     this.planNote = plan.priceNote;
     this.seatCap = plan.seatLimit ? String(plan.seatLimit) : '';
+    this.includedSeats = plan.includedSeats || 0;
+    this.overageAmount = plan.overageAmount || 0;
+    this.entitlementsMode = plan.entitlementsMode === 'list' ? 'list' : 'all';
+    this.featureSet = new Set(plan.features || []);
+  }
+
+  toggleFeature(key: string, event: Event): void {
+    const on = (event.target as HTMLInputElement).checked;
+    if (on) this.featureSet.add(key);
+    else this.featureSet.delete(key);
   }
 
   addPlan(): void {
@@ -535,6 +570,10 @@ export class ProductComponent implements OnInit {
         priceBasis: this.priceBasis,
         priceNote: this.planNote,
         seatLimit: this.seatCap,
+        includedSeats: Number(this.includedSeats || 0),
+        overageAmount: Number(this.overageAmount || 0),
+        entitlementsMode: this.entitlementsMode,
+        features: [...this.featureSet],
       })
       .subscribe({
         next: () => {

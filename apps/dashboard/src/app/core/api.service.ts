@@ -81,9 +81,14 @@ export class ApiService {
   }
 
   product(code: string) {
-    return this.http.get<{ product: ProductCard & { plans: import('./models').Plan[]; releases: import('./models').Release[] } }>(
-      '/v1/products/' + code,
-    );
+    return this.http.get<{
+      product: ProductCard & {
+        plans: import('./models').Plan[];
+        releases: import('./models').Release[];
+        addons?: import('./models').ProductAddon[];
+        entitlementCatalog?: Array<{ key: string; label: string; group: string; description?: string }>;
+      };
+    }>('/v1/products/' + code);
   }
 
   updateProduct(code: string, body: Record<string, unknown>) {
@@ -144,6 +149,14 @@ export class ApiService {
 
   resetBinding(id: string) {
     return this.http.post<{ subscription: SubscriptionDetail }>('/v1/subscriptions/' + id + '/reset-binding', {});
+  }
+
+  attachAddon(id: string, body: { addonCode: string; seats?: number }) {
+    return this.http.post<{ subscription: SubscriptionDetail }>('/v1/subscriptions/' + id + '/addons', body);
+  }
+
+  detachAddon(id: string, addonCode: string) {
+    return this.http.post<{ subscription: SubscriptionDetail }>('/v1/subscriptions/' + id + '/addons/' + encodeURIComponent(addonCode) + '/detach', {});
   }
 
   audit() {
