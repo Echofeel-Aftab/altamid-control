@@ -247,6 +247,9 @@ export interface AssembleInput {
   blockOutdated: boolean;
   reportedVersion: string;
   commands: LeaseCommand[];
+  planCode?: string;
+  planName?: string;
+  addons?: Array<{ code: string; name: string }>;
   /** Subscriptions added as outlets of the main one. The main subscription is added here from the lease itself. */
   extraOutlets?: Array<{ subscriptionId: string; verdict: Verdict; termEndsAt: string; seatLimit: number | null; seatsUsed: number | null; enforceSeats: boolean }>;
   mainOutletSeats?: number | null;
@@ -342,11 +345,11 @@ export function assembleLease(input: AssembleInput): LeaseV1 {
       features: input.features,
       limits: input.limits,
     },
+    plan: input.planCode ? { code: input.planCode, name: input.planName || input.planCode } : undefined,
+    addons: input.addons?.length ? input.addons : undefined,
     binding: {
       kind: input.bindingKind,
       policy: input.bindingPolicy,
-    plan: input.planCode ? { code: input.planCode, name: input.planName || input.planCode } : undefined,
-    addons: input.addons?.length ? input.addons : undefined,
       value: input.bindingValue,
       allowed: input.allowed,
     },
