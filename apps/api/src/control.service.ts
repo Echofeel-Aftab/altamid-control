@@ -2208,7 +2208,7 @@ export class ControlService {
   }
 
   private blankLease(parsed: CheckInput, verdict: Verdict, now: number, product?: SqlRow | null): LeaseV1 {
-    return assembleLease({
+    const lease = assembleLease({
       now,
       product: parsed.product,
       subscriptionId: '',
@@ -2216,6 +2216,8 @@ export class ControlService {
       instanceId: parsed.instanceId,
       verdict,
       status: verdict,
+      // assembleLease still needs parseable day strings; strip them below so products
+      // never show "1 Jan 1970" as a real subscription end.
       termStartsAt: '1970-01-01',
       termEndsAt: '1970-01-01',
       graceDays: 0,
@@ -2238,7 +2240,12 @@ export class ControlService {
       blockOutdated: false,
       reportedVersion: parsed.version,
       commands: [],
+      message:
+        verdict === 'unlicensed'
+          ? 'The check-in did not include a license key. Paste the key from Altamid Control into the product and activate it.'
+          : undefined,
     });
+    return { ...lease, termStartsAt: '', termEndsAt: '' };
   }
 
   private parseCheck(body: unknown): CheckInput {
