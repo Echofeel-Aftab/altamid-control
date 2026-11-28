@@ -73,13 +73,13 @@ const customer: PageGuide = {
 const subscription: PageGuide = {
   title: 'Subscription',
   why: 'This is one company’s licence for one product: the plan, the dates, the seats, and the keys that install may use.',
-  helps: 'You can see whether it is active, in grace, or expired, issue a key, and reset a binding when a machine must be replaced. The full key is shown only at the moment it is issued.',
-  example: 'Northwind Traders on Altamid CRM Growth runs 8 Nov 2026 to 8 Dec 2026. Issue a key, copy it once, and the install checks in from the Connection lab or from the product. If the laptop is replaced, reset the binding and issue again.',
+  helps: 'Issue a key once, or email it to the customer contact. Emailing rotates the key: the old one is revoked and a new one is sent. The full key is never stored again — later screens show only a hint. Optional CRM sync (Settings → CRM) can mirror the purchase into your office CRM.',
+  example: 'Northwind Traders on Altamid CRM Growth runs 8 Nov 2026 to 8 Dec 2026. Issue a key with email on, or use Rotate & email later. The install activates the new key; the old one stops working.',
   steps: [
     'Confirm the plan, the term, and the purchase before you issue a key.',
-    'Copy a new key immediately. Later screens show only a hint.',
+    'Copy a new key immediately, or tick Email so the customer receives a branded notice.',
+    'To resend later, use Rotate & email — that revokes the current key and emails a new one.',
     'Watch the install table for the host, the version, and the last verdict.',
-    'Revoke a key that must stop working.',
   ],
 };
 

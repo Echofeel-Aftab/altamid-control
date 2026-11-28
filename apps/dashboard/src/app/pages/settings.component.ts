@@ -18,6 +18,14 @@ interface DeskAccount {
   id: string; label: string; host: string; port: number; encryption: string; username: string;
   fromName: string; fromEmail: string; active: boolean; isDefault: boolean; hasPassword: boolean;
 }
+interface DeskCrm {
+  enabled: boolean;
+  baseUrl: string;
+  hasApiKey: boolean;
+  provider: string;
+  lastSyncAt: string;
+  lastError: string;
+}
 interface DeskSettings {
   general: { companyName: string; supportEmail: string; website: string; city: string; country: string };
   ipMode: string;
@@ -32,6 +40,8 @@ interface DeskSettings {
   events: Array<{ id: string; email: string; result: string; place: string; distance: number | null; ip: string; at: string }>;
   accounts: DeskAccount[];
   purposes: { staff: string; customer: string; general: string };
+  crm?: DeskCrm;
+  smtpHint?: { username: string; host: string; port: number; fromName: string };
 }
 
 @Component({
@@ -50,6 +60,7 @@ interface DeskSettings {
       <nav class="product-tabs" aria-label="Settings">
         <a class="product-tab" routerLink="/settings" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }"><i class="bi bi-building"></i> General</a>
         <a class="product-tab" routerLink="/settings/email" routerLinkActive="is-active"><i class="bi bi-envelope"></i> Email</a>
+        <a class="product-tab" routerLink="/settings/crm" routerLinkActive="is-active"><i class="bi bi-diagram-3"></i> CRM</a>
         <a class="product-tab" routerLink="/settings/access" routerLinkActive="is-active"><i class="bi bi-shield-lock"></i> IP access</a>
         <a class="product-tab" routerLink="/settings/locations" routerLinkActive="is-active"><i class="bi bi-geo-alt"></i> Login locations</a>
       </nav>
@@ -60,7 +71,7 @@ interface DeskSettings {
           <p class="muted">The name and address used when Control sends mail. The city sets the forecast beside the clock. Leave it blank to use Kolkata.</p>
           <form class="form-card thirds" #generalForm="ngForm" (ngSubmit)="saveGeneral(generalForm)">
             <div class="field"><label for="company">Company</label><input id="company" name="company" [(ngModel)]="general.companyName" [disabled]="!can('settings.manage')" required minlength="2"></div>
-            <div class="field"><label for="support">Support email</label><input id="support" name="support" type="email" [(ngModel)]="general.supportEmail" placeholder="support@altamidsolutions.com" pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+" [disabled]="!can('settings.manage')"></div>
+            <div class="field"><label for="support">Support email</label><input id="support" name="support" type="email" [(ngModel)]="general.supportEmail" placeholder="altamidsolutions@gmail.com" pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+" [disabled]="!can('settings.manage')"></div>
             <div class="field"><label for="website">Website</label><input id="website" name="website" [(ngModel)]="general.website" placeholder="https://altamidsolutions.com" pattern="https?://\\S+" [disabled]="!can('settings.manage')"></div>
             <div class="field"><label for="city">City</label><input id="city" name="city" [(ngModel)]="general.city" placeholder="Kolkata" [disabled]="!can('settings.manage')"></div>
             <div class="field"><label for="country">Country</label><input id="country" name="country" [(ngModel)]="general.country" placeholder="India" [disabled]="!can('settings.manage')"></div>
@@ -70,12 +81,36 @@ interface DeskSettings {
           </form>
         </section>
       }
+      @if (data && tab === 'crm') {
+        <section class="card">
+          <h2>CRM connection</h2>
+          <p class="muted">Push subscription purchases into your office CRM as customers and invoices. CRM stays independent — create an Integration API key there with customer, invoice, and payment write scopes.</p>
+          <form class="form-card thirds" #crmForm="ngForm" (ngSubmit)="saveCrm(crmForm)">
+            <div class="field wide"><label for="crm-url">CRM base URL</label><input id="crm-url" name="crmUrl" [(ngModel)]="crm.baseUrl" placeholder="https://crm.altamidsolutions.com" pattern="https?://\\S+" [disabled]="!can('settings.manage')"></div>
+            <div class="field"><label for="crm-provider">Provider label</label><input id="crm-provider" name="crmProvider" [(ngModel)]="crm.provider" placeholder="office" [disabled]="!can('settings.manage')"></div>
+            <div class="field wide">
+              <label for="crm-key">API key</label>
+              <app-password inputId="crm-key" inputName="crmKey" [(ngModel)]="crm.apiKey" [placeholder]="crm.hasApiKey ? 'Saved — leave blank to keep' : 'ak_… from CRM Settings → Integrations → API'" autocomplete="new-password"></app-password>
+            </div>
+            <label class="alert-option full"><input class="switch" type="checkbox" [(ngModel)]="crm.enabled" name="crmEnabled" [disabled]="!can('settings.manage')"><span><strong>Sync on</strong><small>Create or update CRM customer + invoice when a subscription is saved.</small></span></label>
+            @if (crm.lastSyncAt || crm.lastError) {
+              <p class="muted full">{{ crm.lastError ? ('Last error: ' + crm.lastError) : ('Last sync: ' + crm.lastSyncAt) }}</p>
+            }
+            @if (can('settings.manage')) {
+              <div class="form-actions">
+                <button class="btn" type="submit"><i class="bi bi-check2"></i> Save CRM connection</button>
+                <button class="btn btn-ghost" type="button" (click)="testCrm()"><i class="bi bi-plug"></i> Test connection</button>
+              </div>
+            }
+          </form>
+        </section>
+      }
       @if (data && tab === 'email') {
         <div class="layout-board layout-stack" appLayout="settings-email">
         <div class="layout-col" data-layout-col="main">
         <section class="card" data-layout-box="accounts">
           <h2>SMTP accounts</h2>
-          <p class="muted">Add a Gmail or other SMTP sender for staff codes, customer notices, or general mail. A saved app password stays hidden.</p>
+          <p class="muted">Use <strong>altamidsolutions@gmail.com</strong> (Gmail app password) for staff codes and customer license emails across Altamid products. A saved app password stays hidden.</p>
           @if (!data.accounts.length) { <p class="muted">No email accounts yet. The server environment is still used for staff codes until you choose an account below.</p> }
           @for (account of data.accounts; track account.id) {
             <div class="account-row">
@@ -97,8 +132,8 @@ interface DeskSettings {
           @if (can('settings.email')) {
             <form class="form-card thirds smtp-form" #smtpForm="ngForm" (ngSubmit)="saveAccount(smtpForm)">
               <h2>{{ smtp.id ? 'Edit account' : 'Add SMTP account' }}</h2>
-              <div class="field"><label for="smtp-label">Label</label><input id="smtp-label" name="smtpLabel" [(ngModel)]="smtp.label" placeholder="Billing Gmail" required minlength="2"></div>
-              <div class="field"><label for="smtp-user">Username</label><input id="smtp-user" name="smtpUser" [(ngModel)]="smtp.username" placeholder="you@gmail.com" required minlength="3"></div>
+              <div class="field"><label for="smtp-label">Label</label><input id="smtp-label" name="smtpLabel" [(ngModel)]="smtp.label" placeholder="Altamid Gmail" required minlength="2"></div>
+              <div class="field"><label for="smtp-user">Username</label><input id="smtp-user" name="smtpUser" [(ngModel)]="smtp.username" placeholder="altamidsolutions@gmail.com" required minlength="3"></div>
               <div class="field"><label for="smtp-host">Host</label><input id="smtp-host" name="smtpHost" [(ngModel)]="smtp.host" placeholder="smtp.gmail.com" required minlength="3"></div>
               <div class="field"><label for="smtp-port">Port</label><input id="smtp-port" name="smtpPort" type="number" min="1" max="65535" [(ngModel)]="smtp.port" required></div>
               <div class="field">
@@ -112,8 +147,8 @@ interface DeskSettings {
                 <label for="smtp-pass" [class.req]="!smtp.id">App password</label>
                 <app-password inputId="smtp-pass" inputName="smtpPass" [(ngModel)]="smtp.password" [placeholder]="smtp.id ? 'Saved — leave blank to keep' : 'App password'" autocomplete="new-password"></app-password>
               </div>
-              <div class="field"><label for="smtp-from-name">From name</label><input id="smtp-from-name" name="smtpFromName" [(ngModel)]="smtp.fromName"></div>
-              <div class="field"><label for="smtp-from">From email</label><input id="smtp-from" name="smtpFrom" type="email" [(ngModel)]="smtp.fromEmail" placeholder="Usually the same as the username" pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+"></div>
+              <div class="field"><label for="smtp-from-name">From name</label><input id="smtp-from-name" name="smtpFromName" [(ngModel)]="smtp.fromName" placeholder="Altamid Solutions"></div>
+              <div class="field"><label for="smtp-from">From email</label><input id="smtp-from" name="smtpFrom" type="email" [(ngModel)]="smtp.fromEmail" placeholder="altamidsolutions@gmail.com" pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+"></div>
               <label class="alert-option full"><input class="switch" type="checkbox" [(ngModel)]="smtp.active" name="smtpActive"><span><strong>Active</strong><small>Inactive accounts are not used.</small></span></label>
               <label class="alert-option full"><input class="switch" type="checkbox" [(ngModel)]="smtp.isDefault" name="smtpDefault"><span><strong>Fallback</strong><small>Used when a mail type has no account of its own.</small></span></label>
               <div class="form-actions">
@@ -364,6 +399,7 @@ export class SettingsComponent implements OnInit {
   locationEnabled = false;
   recheckMinutes = 20;
   purposes = { staff: '', customer: '', general: '' };
+  crm = { enabled: false, baseUrl: '', apiKey: '', hasApiKey: false, provider: 'office', lastSyncAt: '', lastError: '' };
   smtp = this.blankAccount();
   testTo = '';
   place = this.blankPlace();
@@ -376,7 +412,7 @@ export class SettingsComponent implements OnInit {
   ngOnInit(): void {
     this.route.paramMap.subscribe((params) => {
       const tab = params.get('tab') || 'general';
-      this.tab = ['general', 'email', 'access', 'locations'].includes(tab) ? tab : 'general';
+      this.tab = ['general', 'email', 'crm', 'access', 'locations'].includes(tab) ? tab : 'general';
     });
     this.load();
   }
@@ -507,6 +543,42 @@ export class SettingsComponent implements OnInit {
     this.write('smtp-purposes', { ...this.purposes }, 'patch', 'Mail types saved.');
   }
 
+  saveCrm(form: NgForm): void {
+    const problem = formError(form);
+    if (problem) {
+      this.error = problem;
+      return;
+    }
+    this.write(
+      'crm',
+      {
+        enabled: this.crm.enabled,
+        baseUrl: this.crm.baseUrl,
+        provider: this.crm.provider || 'office',
+        apiKey: this.crm.apiKey,
+      },
+      'patch',
+      'CRM connection saved.',
+      () => (this.crm.apiKey = ''),
+    );
+  }
+
+  testCrm(): void {
+    this.error = '';
+    this.api.saveSetting('crm/test', {}, 'post').subscribe({
+      next: (res) => {
+        const body = res as { ok?: boolean; message?: string; settings?: Record<string, unknown> };
+        if (body.settings) this.apply(body.settings as unknown as DeskSettings);
+        if (body.ok) {
+          this.notice.success(body.message || 'CRM connection works.');
+        } else {
+          this.error = body.message || 'CRM connection failed.';
+        }
+      },
+      error: (error: unknown) => (this.error = apiError(error)),
+    });
+  }
+
   who(place: DeskPlace): string {
     const names = [
       ...(this.data?.roles || []).filter((role) => place.roleIds.includes(role.id)).map((role) => role.name),
@@ -576,6 +648,16 @@ export class SettingsComponent implements OnInit {
     this.locationEnabled = !!settings.locationEnabled;
     this.recheckMinutes = settings.recheckMinutes || 20;
     this.purposes = { ...settings.purposes };
+    const crm = settings.crm || { enabled: false, baseUrl: '', hasApiKey: false, provider: 'office', lastSyncAt: '', lastError: '' };
+    this.crm = {
+      enabled: !!crm.enabled,
+      baseUrl: crm.baseUrl || '',
+      apiKey: '',
+      hasApiKey: !!crm.hasApiKey,
+      provider: crm.provider || 'office',
+      lastSyncAt: crm.lastSyncAt || '',
+      lastError: crm.lastError || '',
+    };
   }
 
   private blankPlace(): DeskPlace {
@@ -583,6 +665,19 @@ export class SettingsComponent implements OnInit {
   }
 
   private blankAccount(): DeskAccount & { password: string } {
-    return { id: '', label: '', host: 'smtp.gmail.com', port: 587, encryption: 'tls', username: '', fromName: 'Altamid Solutions', fromEmail: '', active: true, isDefault: false, hasPassword: false, password: '' };
+    return {
+      id: '',
+      label: 'Altamid Gmail',
+      host: 'smtp.gmail.com',
+      port: 587,
+      encryption: 'tls',
+      username: 'altamidsolutions@gmail.com',
+      fromName: 'Altamid Solutions',
+      fromEmail: 'altamidsolutions@gmail.com',
+      active: true,
+      isDefault: true,
+      hasPassword: false,
+      password: '',
+    };
   }
 }

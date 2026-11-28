@@ -54,6 +54,10 @@ Still no rewrite of CRM screens.
 
 Until that test passes, customer CRMs stay on the current CRM license desk.
 
+### Office billing sync (separate from product licensing)
+
+Control may push subscription purchases into an office CRM over that CRM’s **public Integration API** (`POST /api/v1/customers`, `/invoices`, `/payments`). Control stores a base URL and API key in Settings → CRM. Control never writes a CRM database directly. Sold CRM installs stay independent — they only expose generic scopes the customer enables.
+
 ## Phase 5 — Connect HRMS and later products
 
 Each new product uses `POST /v1/lease/check` from its own backend. The browser or the phone never holds the signing secret and never decides the license by itself.

@@ -139,8 +139,21 @@ export class ApiService {
     return this.http.patch<{ subscription: SubscriptionDetail }>('/v1/subscriptions/' + id, body);
   }
 
-  issueKey(id: string, label: string) {
-    return this.http.post<{ id: string; hint: string; licenseKey: string }>('/v1/subscriptions/' + id + '/keys', { label });
+  issueKey(id: string, label: string, email = false) {
+    return this.http.post<{ id: string; hint: string; licenseKey: string; emailed?: boolean }>(
+      '/v1/subscriptions/' + id + '/keys',
+      { label, email },
+    );
+  }
+
+  emailKey(id: string, keyId: string) {
+    return this.http.post<{
+      id: string;
+      hint: string;
+      licenseKey: string;
+      emailed?: boolean;
+      subscription: SubscriptionDetail;
+    }>('/v1/subscriptions/' + id + '/keys/' + keyId + '/email', {});
   }
 
   revokeKey(id: string, keyId: string) {
@@ -305,8 +318,8 @@ export class ApiService {
   saveSetting(path: string, body: Record<string, unknown>, method: 'patch' | 'post' = 'post') {
     const url = '/v1/settings/' + path;
     return method === 'patch'
-      ? this.http.patch<{ settings?: Record<string, unknown> }>(url, body)
-      : this.http.post<{ settings?: Record<string, unknown> }>(url, body);
+      ? this.http.patch<{ ok?: boolean; message?: string; settings?: Record<string, unknown> }>(url, body)
+      : this.http.post<{ ok?: boolean; message?: string; settings?: Record<string, unknown> }>(url, body);
   }
 
   roles() {

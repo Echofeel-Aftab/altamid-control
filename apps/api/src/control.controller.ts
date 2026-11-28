@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Headers, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
+import { CrmSyncService } from './crm-sync.service';
 import { DatabaseService } from './database.service';
 import { ControlService } from './control.service';
 import { readGeo, SettingsService } from './settings.service';
@@ -12,6 +13,7 @@ export class ControlController {
     @Inject(ControlService) private readonly control: ControlService,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SigningService) private readonly signing: SigningService,
+    @Inject(CrmSyncService) private readonly crmSync: CrmSyncService,
   ) {}
 
   @Get('health')
@@ -224,11 +226,27 @@ export class ControlController {
   async issueKey(
     @Headers('authorization') authorization: string | undefined,
     @Param('id') subId: string,
-    @Body() body: { label?: string },
+    @Body() body: { label?: string; email?: boolean },
     @Req() req: Request,
   ): Promise<Record<string, unknown>> {
     const staff = await this.control.requireStaff(authorization, 'licenses.manage');
-    return { ok: true, ...(await this.control.issueKey(staff, subId, String(body?.label || ''), clientIp(req))) };
+    return {
+      ok: true,
+      ...(await this.control.issueKey(staff, subId, String(body?.label || ''), clientIp(req), {
+        email: Boolean(body?.email),
+      })),
+    };
+  }
+
+  @Post('subscriptions/:id/keys/:keyId/email')
+  async emailKey(
+    @Headers('authorization') authorization: string | undefined,
+    @Param('id') subId: string,
+    @Param('keyId') keyId: string,
+    @Req() req: Request,
+  ): Promise<Record<string, unknown>> {
+    const staff = await this.control.requireStaff(authorization, 'licenses.manage');
+    return { ok: true, ...(await this.control.emailKey(staff, subId, keyId, clientIp(req))) };
   }
 
   @Post('subscriptions/:id/keys/:keyId/revoke')
@@ -702,6 +720,24 @@ export class ControlController {
     const staff = await this.control.requireStaff(authorization, 'settings.manage');
     await this.settings.deleteOverride(staff.id, overrideId, clientIp(req));
     return { ok: true, settings: await this.settings.snapshot(clientIp(req)) };
+  }
+
+  @Patch('settings/crm')
+  async saveCrm(
+    @Headers('authorization') authorization: string | undefined,
+    @Body() body: Record<string, unknown>,
+    @Req() req: Request,
+  ): Promise<Record<string, unknown>> {
+    const staff = await this.control.requireStaff(authorization, 'settings.manage');
+    await this.crmSync.saveConnection(staff.id, body || {}, clientIp(req));
+    return { ok: true, settings: await this.settings.snapshot(clientIp(req)) };
+  }
+
+  @Post('settings/crm/test')
+  async testCrm(@Headers('authorization') authorization: string | undefined): Promise<Record<string, unknown>> {
+    await this.control.requireStaff(authorization, 'settings.manage');
+    const result = await this.crmSync.testConnection();
+    return { ok: result.ok, message: result.message, settings: await this.settings.snapshot('') };
   }
 
   @Post('settings/smtp')

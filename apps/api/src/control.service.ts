@@ -21,7 +21,8 @@ import { HRMS_ENTITLEMENTS, mergeFeatureLists, mergeLimits } from './hrms-entitl
 import { ALL_SLUGS, PERMISSIONS, ROLE_PRESETS } from './permissions';
 import { DatabaseService, SqlRow, connQuery } from './database.service';
 import { ControlError } from './errors';
-import { sendMail } from './mail';
+import { licenseKeyMail, sendMail } from './mail';
+import { CrmSyncService } from './crm-sync.service';
 import { GeoFix, SettingsService } from './settings.service';
 import { RateLimit } from './rate-limit';
 import { SigningService } from './signing.service';
@@ -231,6 +232,7 @@ export class ControlService {
     @Inject(DatabaseService) private readonly db: DatabaseService,
     @Inject(SigningService) private readonly signing: SigningService,
     @Optional() @Inject(SettingsService) private readonly settings: SettingsService | null = null,
+    @Optional() @Inject(CrmSyncService) private readonly crmSync: CrmSyncService | null = null,
   ) {}
 
   async seed(): Promise<void> {
@@ -820,7 +822,9 @@ export class ControlService {
       ],
     );
     await this.audit(actor.id, 'subscription.create', 'subscription', subId, { product: product.code, plan: plan.code, outletOf }, ip);
-    return this.getSubscription(subId);
+    const created = await this.getSubscription(subId);
+    await this.pushCrmSubscription(subId);
+    return created;
   }
 
   async getSubscription(subId: string): Promise<Record<string, unknown>> {
@@ -883,6 +887,9 @@ export class ControlService {
         priceBasis: String(item.price_basis || 'seat'),
       })),
       grandfatherUntil: row.grandfather_until ? String(row.grandfather_until).slice(0, 10) : null,
+      contactEmail: String(row.contact_email || ''),
+      contactName: String(row.contact_name || ''),
+      customerPhone: String(row.customer_phone || ''),
       keys: keys.map((key) => ({
         id: key.id,
         hint: key.key_hint,
@@ -996,7 +1003,9 @@ export class ControlService {
       await this.db.query('UPDATE subscriptions SET outlet_of = ? WHERE id = ?', [outletOf, subId]);
     }
     await this.audit(actor.id, 'subscription.update', 'subscription', subId, { status, hostPolicy, maxInstances, outletOf }, ip);
-    return this.getSubscription(subId);
+    const updated = await this.getSubscription(subId);
+    await this.pushCrmSubscription(subId);
+    return updated;
   }
 
   /** Checks that a subscription may add an outlet to `value`, the main subscription of the same customer and product. */
@@ -1027,7 +1036,13 @@ export class ControlService {
     return target;
   }
 
-  async issueKey(actor: Staff, subId: string, label: string, ip: string): Promise<Record<string, unknown>> {
+  async issueKey(
+    actor: Staff,
+    subId: string,
+    label: string,
+    ip: string,
+    options: { email?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
     const row = await this.subscriptionRow(subId);
     if (row.outlet_of) {
       throw new ControlError(400, 'invalid_request', 'This subscription adds an outlet to another subscription. The install uses the main subscription key.');
@@ -1035,13 +1050,49 @@ export class ControlService {
     const plain = 'AS1.' + String(row.key_tag) + '.' + randomKeyBody();
     const keyId = id();
     const hint = 'AS1.' + String(row.key_tag) + '.••••' + plain.slice(-4);
+    const keyLabel = clampText(label || 'Production', 80) || 'Production';
     await this.db.query(
       `INSERT INTO license_keys (id, subscription_id, key_hash, key_hint, label, status, created_at)
        VALUES (?, ?, ?, ?, ?, 'active', ?)`,
-      [keyId, subId, sha256(plain), hint, clampText(label || 'Production', 80) || 'Production', nowSql()],
+      [keyId, subId, sha256(plain), hint, keyLabel, nowSql()],
     );
     await this.audit(actor.id, 'license.issue', 'license_key', keyId, { subscriptionId: subId, hint }, ip);
-    return { id: keyId, hint, licenseKey: plain };
+    let emailed = false;
+    if (options.email) {
+      await this.sendLicenseKeyEmail(row, plain, hint, actor.id, ip);
+      emailed = true;
+    }
+    return { id: keyId, hint, licenseKey: plain, emailed };
+  }
+
+  /** Revoke an active key, issue a replacement, and email the new plaintext to the customer contact. */
+  async emailKey(actor: Staff, subId: string, keyId: string, ip: string): Promise<Record<string, unknown>> {
+    const row = await this.subscriptionRow(subId);
+    if (row.outlet_of) {
+      throw new ControlError(400, 'invalid_request', 'Outlet subscriptions have no keys of their own.');
+    }
+    const key = await this.db.one('SELECT * FROM license_keys WHERE id = ? AND subscription_id = ?', [keyId, subId]);
+    if (!key) throw new ControlError(404, 'not_found', 'That license key was not found.');
+    if (String(key.status) !== 'active') {
+      throw new ControlError(400, 'invalid_request', 'Only an active key can be rotated and emailed.');
+    }
+    const contactEmail = String(row.contact_email || '').trim();
+    if (!contactEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+      throw new ControlError(
+        400,
+        'invalid_request',
+        'Add a contact email on the customer record before emailing a license key.',
+      );
+    }
+    await this.db.query('UPDATE license_keys SET status = ?, revoked_at = ? WHERE id = ?', ['revoked', nowSql(), keyId]);
+    await this.audit(actor.id, 'license.revoke', 'license_key', keyId, { hint: key.key_hint, reason: 'rotate_email' }, ip);
+    const label = String(key.label || 'Production');
+    const issued = await this.issueKey(actor, subId, label, ip, { email: true });
+    return {
+      ...issued,
+      revokedKeyId: keyId,
+      subscription: await this.getSubscription(subId),
+    };
   }
 
   async revokeKey(actor: Staff, subId: string, keyId: string, ip: string): Promise<Record<string, unknown>> {
@@ -2257,7 +2308,7 @@ export class ControlService {
     const row = await this.db.one(
       `SELECT s.*, p.code AS product_code, p.name AS product_name, p.instance_kind, p.key_tag, p.seat_unit AS product_seat_unit,
               pl.name AS plan_name, pl.code AS plan_code, pl.seat_limit AS plan_seat_limit, pl.billing_period, pl.price_amount, pl.price_basis,
-              c.name AS customer_name
+              c.name AS customer_name, c.contact_name, c.contact_email, c.phone AS customer_phone
        FROM subscriptions s
        JOIN products p ON p.id = s.product_id
        JOIN plans pl ON pl.id = s.plan_id
@@ -2267,6 +2318,45 @@ export class ControlService {
     );
     if (!row) throw new ControlError(404, 'not_found', 'That subscription was not found.');
     return row;
+  }
+
+  private async sendLicenseKeyEmail(row: SqlRow, plain: string, hint: string, actorId: string, ip: string): Promise<void> {
+    const to = String(row.contact_email || '').trim();
+    if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      throw new ControlError(
+        400,
+        'invalid_request',
+        'Add a contact email on the customer record before emailing a license key.',
+      );
+    }
+    const mailbox = this.settings ? await this.settings.mailbox('customer') : null;
+    const brand = this.settings ? await this.settings.setting('company_name', 'Altamid Solutions') : 'Altamid Solutions';
+    const support = this.settings ? await this.settings.setting('support_email', 'altamidsolutions@gmail.com') : 'altamidsolutions@gmail.com';
+    const website = this.settings ? await this.settings.setting('website', 'https://altamidsolutions.com') : 'https://altamidsolutions.com';
+    const bindings = asArray(row.bindings);
+    const bindingHost = bindings.length ? String(bindings[0]) : '';
+    const mail = licenseKeyMail({
+      toName: String(row.contact_name || ''),
+      companyName: String(row.customer_name || ''),
+      productName: String(row.product_name || 'Altamid product'),
+      planName: String(row.plan_name || ''),
+      bindingHost,
+      licenseKey: plain,
+      supportEmail: support || 'altamidsolutions@gmail.com',
+      website: website || 'https://altamidsolutions.com',
+      fromBrand: brand || 'Altamid Solutions',
+    });
+    await sendMail(to, mail.subject, mail.text, mailbox || undefined, mail.html);
+    await this.audit(actorId, 'license.email', 'subscription', String(row.id), { hint, to }, ip);
+  }
+
+  private async pushCrmSubscription(subId: string): Promise<void> {
+    if (!this.crmSync) return;
+    try {
+      await this.crmSync.syncSubscription(subId);
+    } catch {
+      // Non-blocking: Control stays source of truth for licenses.
+    }
   }
 
   private async releaseById(releaseId: string): Promise<SqlRow> {

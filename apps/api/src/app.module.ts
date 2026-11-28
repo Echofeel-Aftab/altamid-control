@@ -1,6 +1,7 @@
 import { Inject, Injectable, Module, OnModuleInit } from '@nestjs/common';
 import { ControlController } from './control.controller';
 import { ControlService } from './control.service';
+import { CrmSyncService } from './crm-sync.service';
 import { DatabaseService } from './database.service';
 import { SettingsService } from './settings.service';
 import { SigningService } from './signing.service';
@@ -25,6 +26,6 @@ export class BootstrapService implements OnModuleInit {
 
 @Module({
   controllers: [ControlController],
-  providers: [DatabaseService, SettingsService, SigningService, ControlService, BootstrapService],
+  providers: [DatabaseService, SettingsService, SigningService, CrmSyncService, ControlService, BootstrapService],
 })
 export class AppModule {}

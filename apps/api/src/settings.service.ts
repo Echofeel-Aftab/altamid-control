@@ -91,7 +91,75 @@ export class SettingsService {
         customer: await this.setting('smtp_purpose_customer', ''),
         general: await this.setting('smtp_purpose_general', ''),
       },
+      crm: await this.crmConnectionPublic(),
+      smtpHint: {
+        username: 'altamidsolutions@gmail.com',
+        host: 'smtp.gmail.com',
+        port: 587,
+        fromName: 'Altamid Solutions',
+      },
     };
+  }
+
+  async crmConnection(): Promise<{
+    enabled: boolean;
+    baseUrl: string;
+    apiKey: string;
+    hasApiKey: boolean;
+    provider: string;
+    lastSyncAt: string;
+    lastError: string;
+  }> {
+    const sealed = await this.setting('crm_api_key_enc', '');
+    const apiKey = sealed ? openSeal(sealed) : '';
+    return {
+      enabled: (await this.setting('crm_sync_enabled', '0')) === '1',
+      baseUrl: await this.setting('crm_base_url', ''),
+      apiKey,
+      hasApiKey: Boolean(apiKey),
+      provider: (await this.setting('crm_provider', 'office')) || 'office',
+      lastSyncAt: await this.setting('crm_last_sync_at', ''),
+      lastError: await this.setting('crm_last_error', ''),
+    };
+  }
+
+  private async crmConnectionPublic(): Promise<Record<string, unknown>> {
+    const full = await this.crmConnection();
+    return {
+      enabled: full.enabled,
+      baseUrl: full.baseUrl,
+      hasApiKey: full.hasApiKey,
+      provider: full.provider,
+      lastSyncAt: full.lastSyncAt,
+      lastError: full.lastError,
+    };
+  }
+
+  async saveCrmConnection(actorId: string, body: Record<string, unknown>, ip: string): Promise<void> {
+    const baseUrl = clampText(body.baseUrl, 240).replace(/\/$/, '');
+    if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) {
+      throw new ControlError(400, 'invalid_request', 'CRM base URL must start with http:// or https://.');
+    }
+    const provider = clampText(body.provider, 40) || 'office';
+    if (!/^[a-z][a-z0-9_-]{0,39}$/i.test(provider)) {
+      throw new ControlError(400, 'invalid_request', 'Provider must be a short code such as office.');
+    }
+    const enabled = flag(body.enabled);
+    await this.putSetting('crm_base_url', baseUrl);
+    await this.putSetting('crm_provider', provider.toLowerCase());
+    await this.putSetting('crm_sync_enabled', enabled ? '1' : '0');
+    const apiKey = String(body.apiKey || '').trim();
+    if (apiKey) {
+      await this.putSetting('crm_api_key_enc', seal(apiKey));
+    } else if (flag(body.clearApiKey)) {
+      await this.putSetting('crm_api_key_enc', '');
+    }
+    await this.audit(actorId, 'settings.crm', { baseUrl, provider, enabled }, ip);
+  }
+
+  async putCrmMeta(lastSyncAt: string, lastError: string): Promise<void> {
+    if (lastSyncAt) await this.putSetting('crm_last_sync_at', lastSyncAt);
+    await this.putSetting('crm_last_error', clampText(lastError, 500));
   }
 
   async saveGeneral(actorId: string, body: Record<string, unknown>, ip: string): Promise<void> {
@@ -504,7 +572,7 @@ export class SettingsService {
     return Math.min(240, Math.max(5, minutes));
   }
 
-  private async setting(key: string, fallback: string): Promise<string> {
+  async setting(key: string, fallback: string): Promise<string> {
     const row = await this.db.one('SELECT value_text FROM app_settings WHERE key_name = ?', [key]);
     return row ? String(row.value_text ?? '') : fallback;
   }

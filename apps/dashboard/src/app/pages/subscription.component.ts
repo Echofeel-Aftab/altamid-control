@@ -175,12 +175,17 @@ import { PageGuideComponent } from '../shared/page-guide.component';
       <section class="card form-card" data-layout-box="issue">
         <h2>Issue a key</h2>
         <div class="field wide"><label for="label">Label</label><input id="label" name="label" [(ngModel)]="keyLabel"></div>
+        <label class="check">
+          <input class="switch" type="checkbox" name="emailOnIssue" [(ngModel)]="emailOnIssue" [disabled]="!item.contactEmail">
+          Email key to {{ item.contactEmail || 'customer contact (add email on the customer first)' }}
+        </label>
         <div class="form-actions"><button type="button" class="btn" (click)="issue()"><i class="bi bi-key"></i> Issue key</button></div>
       </section>
       }
       <app-data-table data-layout-box="keys" tableId="subscription-keys" title="License keys" empty="No key yet." [rows]="item.keys" [columns]="keyColumns">
         <ng-template appRowActions let-key>
           @if (can('licenses.manage') && key.status === 'active') {
+            <button type="button" class="btn btn-sm btn-edit" title="Rotate and email new key" (click)="emailKey(key.id)"><i class="bi bi-envelope"></i><span class="visually-hidden">Email key</span></button>
             <button type="button" class="btn btn-sm btn-delete" title="Revoke" (click)="revoke(key.id)"><i class="bi bi-slash-circle"></i><span class="visually-hidden">Revoke</span></button>
           }
         </ng-template>
@@ -204,6 +209,7 @@ export class SubscriptionComponent implements OnInit {
   readonly inr = inr;
   issued = '';
   keyLabel = 'Production';
+  emailOnIssue = false;
   addonCode = '';
   error = '';
   readonly pill = pill;
@@ -298,6 +304,7 @@ export class SubscriptionComponent implements OnInit {
           notes: res.subscription.notes,
           outletOf: res.subscription.outletOf || '',
         };
+        this.emailOnIssue = Boolean(res.subscription.contactEmail);
         this.api.product(res.subscription.productCode).subscribe({
           next: (product) => (this.plans = product.product.plans),
         });
@@ -332,10 +339,38 @@ export class SubscriptionComponent implements OnInit {
 
   issue(): void {
     if (!this.item) return;
-    this.api.issueKey(this.item.id, this.keyLabel).subscribe({
+    const sendMail = this.emailOnIssue && Boolean(this.item.contactEmail);
+    this.api.issueKey(this.item.id, this.keyLabel, sendMail).subscribe({
       next: (res) => {
         this.issued = res.licenseKey;
-        this.notice.success('Key issued. Copy it now. It is not shown again.');
+        this.notice.success(
+          res.emailed
+            ? 'Key issued and emailed to the customer. Copy it now — it is not shown again.'
+            : 'Key issued. Copy it now. It is not shown again.',
+        );
+        this.reload();
+      },
+      error: (error: unknown) => (this.error = apiError(error)),
+    });
+  }
+
+  async emailKey(keyId: string): Promise<void> {
+    if (!this.item || !this.can('licenses.manage')) return;
+    if (!this.item.contactEmail) {
+      this.error = 'Add a contact email on the customer record before emailing a license key.';
+      return;
+    }
+    const yes = await this.notice.confirm(
+      'Rotate and email a new key?',
+      'The current key is revoked. A new key is emailed to ' + this.item.contactEmail + '. The install must activate the new key.',
+      'Email new key',
+    );
+    if (!yes) return;
+    this.api.emailKey(this.item.id, keyId).subscribe({
+      next: (res) => {
+        this.issued = res.licenseKey;
+        this.item = res.subscription;
+        this.notice.success('New key emailed. Copy it now if you still need it here.');
         this.reload();
       },
       error: (error: unknown) => (this.error = apiError(error)),

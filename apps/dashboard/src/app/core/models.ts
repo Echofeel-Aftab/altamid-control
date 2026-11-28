@@ -217,6 +217,9 @@ export interface SubscriptionDetail extends SubscriptionBrief {
   catalogAddons?: ProductAddon[];
   addons?: SubscriptionAddon[];
   grandfatherUntil?: string | null;
+  contactEmail?: string;
+  contactName?: string;
+  customerPhone?: string;
 }
 
 export interface BehaviourNote {
