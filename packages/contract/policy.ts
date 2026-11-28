@@ -345,8 +345,6 @@ export function assembleLease(input: AssembleInput): LeaseV1 {
       features: input.features,
       limits: input.limits,
     },
-    plan: input.planCode ? { code: input.planCode, name: input.planName || input.planCode } : undefined,
-    addons: input.addons?.length ? input.addons : undefined,
     binding: {
       kind: input.bindingKind,
       policy: input.bindingPolicy,
@@ -367,6 +365,9 @@ export function assembleLease(input: AssembleInput): LeaseV1 {
     iat: input.now,
     exp,
   };
+  // Omit optional keys entirely — canonical JSON rejects `undefined` values.
+  if (input.planCode) lease.plan = { code: input.planCode, name: input.planName || input.planCode };
+  if (input.addons?.length) lease.addons = input.addons;
   if (input.extraOutlets) lease.outlets = outletUnits(lease, input);
   return lease;
 }

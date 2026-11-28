@@ -15,6 +15,7 @@ import {
   isSemver,
   normalizeBinding,
   compareSemver,
+  verdictMessage,
 } from '../../../packages/contract/policy';
 import { CATALOG, opensOutlets } from './catalog';
 import { HRMS_ENTITLEMENTS, mergeFeatureLists, mergeLimits } from './hrms-entitlements';
@@ -2243,9 +2244,13 @@ export class ControlService {
       message:
         verdict === 'unlicensed'
           ? 'The check-in did not include a license key. Paste the key from Altamid Control into the product and activate it.'
-          : undefined,
+          : verdictMessage(verdict),
     });
-    return { ...lease, termStartsAt: '', termEndsAt: '' };
+    // Clear display terms after assemble (needs parseable day strings first).
+    // Empty strings — not undefined — so Ed25519 canonical JSON still signs.
+    lease.termStartsAt = '';
+    lease.termEndsAt = '';
+    return lease;
   }
 
   private parseCheck(body: unknown): CheckInput {
