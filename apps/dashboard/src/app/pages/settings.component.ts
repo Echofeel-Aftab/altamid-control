@@ -110,7 +110,7 @@ interface DeskSettings {
         <div class="layout-col" data-layout-col="main">
         <section class="card" data-layout-box="accounts">
           <h2>SMTP accounts</h2>
-          <p class="muted">Use <strong>altamidsolutions@gmail.com</strong> (Gmail app password) for staff codes and customer license emails across Altamid products. A saved app password stays hidden.</p>
+          <p class="muted">Use <strong>altamidsolutions&#64;gmail.com</strong> (Gmail app password) for staff codes and customer license emails across Altamid products. A saved app password stays hidden.</p>
           @if (!data.accounts.length) { <p class="muted">No email accounts yet. The server environment is still used for staff codes until you choose an account below.</p> }
           @for (account of data.accounts; track account.id) {
             <div class="account-row">
